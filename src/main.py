@@ -9,8 +9,13 @@ class LoFiStudyBuddy:
         self.tracker = StudyTracker()
         self.audio = AmbientAudio()
 
+        # Base dimensions (used to scale artwork proportionally when resized)
+        self.base_w = 260
+        self.base_h = 230
         self.width = 260
         self.height = 230
+        self.controls_h = 38
+        self.footer_h = 24
 
         # Frameless, draggable, always-on-top desk card
         self.root.overrideredirect(True)
@@ -25,22 +30,27 @@ class LoFiStudyBuddy:
         self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
 
         self.frame = 0
-        self.raindrops = [[random.randint(24, 118), random.randint(24, 96)] for _ in range(16)]
+        self.interaction_mode = None  # "DRAG" or "RESIZE"
+        self.hover_exit = False
+        # Normalized raindrop positions (0.0 to 1.0 inside window)
+        self.raindrops = [[random.uniform(0.05, 0.95), random.uniform(0.05, 0.95)] for _ in range(18)]
 
         # Pixel Scene Canvas
         self.canvas = tk.Canvas(
-            root, width=self.width, height=145,
+            root, width=self.width, height=self.get_canvas_h(),
             bg="#1e1e2e", highlightthickness=2, highlightbackground="#45475a"
         )
-        self.canvas.pack()
+        self.canvas.pack(fill="both", expand=True)
 
-        # Drag window anywhere by grabbing the scene canvas
-        self.canvas.bind("<Button-1>", self.start_drag)
-        self.canvas.bind("<B1-Motion>", self.on_drag)
+        # Mouse events for dragging, exiting, and resizing
+        self.canvas.bind("<Button-1>", self.on_mouse_down)
+        self.canvas.bind("<B1-Motion>", self.on_mouse_drag)
+        self.canvas.bind("<ButtonRelease-1>", self.on_mouse_up)
+        self.canvas.bind("<Motion>", self.on_mouse_move)
         self.canvas.bind("<Button-3>", self.open_menu)
 
         # Control Bar
-        controls = tk.Frame(root, bg="#181825", pady=6)
+        controls = tk.Frame(root, bg="#181825", height=self.controls_h, pady=6)
         controls.pack(fill="x")
 
         self.start_btn = tk.Button(
@@ -67,35 +77,83 @@ class LoFiStudyBuddy:
         )
         self.lofi_btn.pack(side="right", padx=2)
 
-        # Streak Footer
+        # Footer Bar (Streak text on left + Resize Grip on bottom-right)
+        footer = tk.Frame(root, bg="#1e1e2e", height=self.footer_h)
+        footer.pack(fill="x", side="bottom")
+
         self.streak_lbl = tk.Label(
-            root, text="", bg="#1e1e2e", fg="#f9e2af", font=("Consolas", 8, "bold")
+            footer, text="", bg="#1e1e2e", fg="#f9e2af", font=("Consolas", 8, "bold")
         )
-        self.streak_lbl.pack(pady=(3, 0))
+        self.streak_lbl.pack(side="left", padx=(10, 0), pady=2)
+
+        self.resize_grip = tk.Label(
+            footer, text="◢", bg="#1e1e2e", fg="#6c7086",
+            font=("Segoe UI", 9), cursor="size_nw_se"
+        )
+        self.resize_grip.pack(side="right", padx=(0, 4))
+        self.resize_grip.bind("<Button-1>", self.start_resize)
+        self.resize_grip.bind("<B1-Motion>", self.do_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self.on_mouse_up)
 
         self.update_streak_label()
         self.animate_loop()
         self.timer_tick()
 
-    def start_drag(self, event):
+    def get_canvas_h(self):
+        return max(120, self.height - self.controls_h - self.footer_h)
+
+    def is_over_exit(self, x, y):
+        return (self.width - 28) <= x <= (self.width - 6) and 6 <= y <= 26
+
+    def on_mouse_move(self, event):
+        over = self.is_over_exit(event.x, event.y)
+        if over != self.hover_exit:
+            self.hover_exit = over
+            self.canvas.config(cursor="hand2" if over else "arrow")
+
+    def on_mouse_down(self, event):
+        if self.is_over_exit(event.x, event.y):
+            self.quit_app()
+            return
+        self.interaction_mode = "DRAG"
         self.drag_x = event.x
         self.drag_y = event.y
 
-    def on_drag(self, event):
-        self.x = self.root.winfo_x() + (event.x - self.drag_x)
-        self.y = self.root.winfo_y() + (event.y - self.drag_y)
-        self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
+    def on_mouse_drag(self, event):
+        if self.interaction_mode == "DRAG":
+            self.x = self.root.winfo_x() + (event.x - self.drag_x)
+            self.y = self.root.winfo_y() + (event.y - self.drag_y)
+            self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
+
+    def start_resize(self, event):
+        self.interaction_mode = "RESIZE"
+        self.resize_start_x = event.x_root
+        self.resize_start_y = event.y_root
+        self.start_w = self.width
+        self.start_h = self.height
+
+    def do_resize(self, event):
+        if self.interaction_mode == "RESIZE":
+            dx = event.x_root - self.resize_start_x
+            dy = event.y_root - self.resize_start_y
+            self.width = max(220, min(560, self.start_w + dx))
+            self.height = max(195, min(500, self.start_h + dy))
+            self.canvas.config(width=self.width, height=self.get_canvas_h())
+            self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
+
+    def on_mouse_up(self, event):
+        self.interaction_mode = None
 
     def toggle_timer(self):
         self.tracker.running = not self.tracker.running
         self.start_btn.config(
-            text="Pause" if self.tracker.running else "Start",
+            text="⏸ Pause" if self.tracker.running else "▶ Start",
             bg="#f38ba8" if self.tracker.running else "#a6e3a1"
         )
 
     def reset_timer(self):
         self.tracker.reset()
-        self.start_btn.config(text="Start", bg="#a6e3a1")
+        self.start_btn.config(text="▶ Start", bg="#a6e3a1")
 
     def toggle_rain(self):
         active = self.audio.toggle_rain()
@@ -107,54 +165,70 @@ class LoFiStudyBuddy:
 
     def update_streak_label(self):
         self.streak_lbl.config(
-            text=f"🔥 {self.tracker.streak_days}-Day Streak  |  Today: {self.tracker.sessions_today} Pomodoros"
+            text=f"🔥 {self.tracker.streak_days}d Streak | Today: {self.tracker.sessions_today}"
         )
 
     def draw_scene(self):
         c = self.canvas
         c.delete("all")
 
-        # 1. Night Window Frame
-        c.create_rectangle(20, 18, 122, 102, fill="#11111b", outline="#585b70", width=3)
-        c.create_oval(92, 26, 108, 42, fill="#f9e2af", outline="")  # Moon
+        ch = self.get_canvas_h()
+        sx = self.width / self.base_w
+        sy = ch / 145.0
 
-        # Animated Rain Streaks inside window
+        # 1. Night Window Frame (scaled)
+        wx1, wy1, wx2, wy2 = 20 * sx, 18 * sy, 122 * sx, 102 * sy
+        c.create_rectangle(wx1, wy1, wx2, wy2, fill="#11111b", outline="#585b70", width=3)
+        c.create_oval(92 * sx, 26 * sy, 108 * sx, 42 * sy, fill="#f9e2af", outline="")
+
+        # Animated Rain Streaks inside scaled window
+        win_w = wx2 - wx1
+        win_h = wy2 - wy1
         for drop in self.raindrops:
-            drop[0] -= 1
-            drop[1] += 5
-            if drop[1] > 98 or drop[0] < 24:
-                drop[0] = random.randint(28, 118)
-                drop[1] = 22
-            c.create_line(drop[0], drop[1], drop[0] - 2, drop[1] + 6, fill="#89dceb", width=1)
+            drop[0] -= 0.012
+            drop[1] += 0.055
+            if drop[1] > 0.94 or drop[0] < 0.04:
+                drop[0] = random.uniform(0.1, 0.95)
+                drop[1] = 0.04
+            rx = wx1 + drop[0] * win_w
+            ry = wy1 + drop[1] * win_h
+            c.create_line(rx, ry, rx - 2 * sx, ry + 6 * sy, fill="#89dceb", width=1)
 
         # Window crossbars
-        c.create_line(71, 18, 71, 102, fill="#585b70", width=2)
-        c.create_line(20, 60, 122, 60, fill="#585b70", width=2)
+        c.create_line((wx1 + wx2) / 2, wy1, (wx1 + wx2) / 2, wy2, fill="#585b70", width=2)
+        c.create_line(wx1, (wy1 + wy2) / 2, wx2, (wy1 + wy2) / 2, fill="#585b70", width=2)
 
         # 2. Desk Surface
-        c.create_rectangle(6, 104, self.width - 6, 140, fill="#313244", outline="")
+        desk_top = 104 * sy
+        c.create_rectangle(6, desk_top, self.width - 6, ch - 4, fill="#313244", outline="")
 
-        # 3. Pixel Study Character (subtle breathing/writing bob)
-        bob = -2 if (self.frame % 6 < 3 and self.tracker.running) else 0
-        # Hoodie body
-        c.create_rectangle(148, 78 + bob, 192, 104, fill="#cba6f7", outline="#11111b", width=2)
-        # Head
-        c.create_rectangle(154, 48 + bob, 186, 78 + bob, fill="#f5e0dc", outline="#11111b", width=2)
-        # Hair & Headphones
-        c.create_rectangle(152, 44 + bob, 188, 56 + bob, fill="#45475a", outline="")
-        c.create_rectangle(148, 56 + bob, 154, 70 + bob, fill="#f38ba8", outline="#11111b")
-        c.create_rectangle(186, 56 + bob, 192, 70 + bob, fill="#f38ba8", outline="#11111b")
+        # 3. Pixel Study Character
+        bob = (-2 * sy) if (self.frame % 6 < 3 and self.tracker.running) else 0
+        c.create_rectangle(148 * sx, 78 * sy + bob, 192 * sx, desk_top, fill="#cba6f7", outline="#11111b", width=2)
+        c.create_rectangle(154 * sx, 48 * sy + bob, 186 * sx, 78 * sy + bob, fill="#f5e0dc", outline="#11111b", width=2)
+        c.create_rectangle(152 * sx, 44 * sy + bob, 188 * sx, 56 * sy + bob, fill="#45475a", outline="")
+        c.create_rectangle(148 * sx, 56 * sy + bob, 154 * sx, 70 * sy + bob, fill="#f38ba8", outline="#11111b")
+        c.create_rectangle(186 * sx, 56 * sy + bob, 192 * sx, 70 * sy + bob, fill="#f38ba8", outline="#11111b")
 
         # 4. Steaming Coffee Mug on Desk
-        c.create_rectangle(210, 88, 228, 104, fill="#fab387", outline="#11111b", width=2)
-        steam_shift = (self.frame % 4) * 2
-        c.create_line(216, 84 - steam_shift, 214, 76 - steam_shift, fill="#cdd6f4", width=2)
-        c.create_line(222, 82 - steam_shift, 224, 74 - steam_shift, fill="#cdd6f4", width=2)
+        c.create_rectangle(210 * sx, 88 * sy, 228 * sx, desk_top, fill="#fab387", outline="#11111b", width=2)
+        steam_shift = (self.frame % 4) * 2 * sy
+        c.create_line(216 * sx, 84 * sy - steam_shift, 214 * sx, 76 * sy - steam_shift, fill="#cdd6f4", width=2)
+        c.create_line(222 * sx, 82 * sy - steam_shift, 224 * sx, 74 * sy - steam_shift, fill="#cdd6f4", width=2)
 
         # 5. Glowing Timer HUD on Desk
         mode_color = "#a6e3a1" if self.tracker.mode == "FOCUS" else "#89b4fa"
-        c.create_text(22, 122, anchor="w", text=self.tracker.formatted_time(), font=("Consolas", 15, "bold"), fill="#cdd6f4")
-        c.create_text(105, 122, anchor="w", text=f"[{self.tracker.mode}]", font=("Consolas", 9, "bold"), fill=mode_color)
+        timer_font_size = max(13, int(15 * min(sx, sy)))
+        mode_font_size = max(8, int(9 * min(sx, sy)))
+        hud_y = (desk_top + ch - 4) / 2
+        c.create_text(20 * sx, hud_y, anchor="w", text=self.tracker.formatted_time(), font=("Consolas", timer_font_size, "bold"), fill="#cdd6f4")
+        c.create_text(105 * sx, hud_y, anchor="w", text=f"[{self.tracker.mode}]", font=("Consolas", mode_font_size, "bold"), fill=mode_color)
+
+        # 6. Top-Right Exit Button (✕)
+        btn_bg = "#f38ba8" if self.hover_exit else "#313244"
+        btn_fg = "#11111b" if self.hover_exit else "#cdd6f4"
+        c.create_rectangle(self.width - 28, 6, self.width - 6, 26, fill=btn_bg, outline="#585b70", width=1)
+        c.create_text(self.width - 17, 16, text="✕", font=("Segoe UI", 9, "bold"), fill=btn_fg)
 
     def animate_loop(self):
         self.frame += 1
