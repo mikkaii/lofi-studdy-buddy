@@ -9,11 +9,12 @@ class LoFiStudyBuddy:
         self.tracker = StudyTracker()
         self.audio = AmbientAudio()
 
-        # Base dimensions (used to scale artwork proportionally when resized)
+        # Base dimensions (includes 28px task bar)
         self.base_w = 260
-        self.base_h = 230
+        self.base_h = 258
         self.width = 260
-        self.height = 230
+        self.height = 258
+        self.task_h = 28
         self.controls_h = 38
         self.footer_h = 24
 
@@ -30,26 +31,52 @@ class LoFiStudyBuddy:
         self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
 
         self.frame = 0
-        self.interaction_mode = None  # "DRAG" or "RESIZE"
+        self.interaction_mode = None
         self.hover_exit = False
-        # Normalized raindrop positions (0.0 to 1.0 inside window)
         self.raindrops = [[random.uniform(0.05, 0.95), random.uniform(0.05, 0.95)] for _ in range(18)]
 
-        # Pixel Scene Canvas
+        # 1. Pixel Scene Canvas
         self.canvas = tk.Canvas(
             root, width=self.width, height=self.get_canvas_h(),
             bg="#1e1e2e", highlightthickness=2, highlightbackground="#45475a"
         )
         self.canvas.pack(fill="both", expand=True)
 
-        # Mouse events for dragging, exiting, and resizing
         self.canvas.bind("<Button-1>", self.on_mouse_down)
         self.canvas.bind("<B1-Motion>", self.on_mouse_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_mouse_up)
         self.canvas.bind("<Motion>", self.on_mouse_move)
         self.canvas.bind("<Button-3>", self.open_menu)
 
-        # Control Bar
+        # 2. Interactive Current Task Banner
+        self.task_frame = tk.Frame(root, bg="#252538", height=self.task_h)
+        self.task_frame.pack(fill="x")
+        self.task_frame.pack_propagate(False)
+
+        self.check_btn = tk.Button(
+            self.task_frame, text="☐", bg="#252538", fg="#a6e3a1",
+            activebackground="#252538", activeforeground="#a6e3a1",
+            font=("Segoe UI Symbol", 11, "bold"), relief="flat", bd=0,
+            cursor="hand2", command=self.toggle_task
+        )
+        self.check_btn.pack(side="left", padx=(8, 2))
+
+        self.task_lbl = tk.Label(
+            self.task_frame, text="", bg="#252538", fg="#cdd6f4",
+            font=("Consolas", 8, "bold"), anchor="w", cursor="xterm"
+        )
+        self.task_lbl.pack(side="left", fill="x", expand=True, padx=(2, 8))
+        self.task_lbl.bind("<Button-1>", self.start_edit_task)
+
+        self.task_entry = tk.Entry(
+            self.task_frame, bg="#313244", fg="#cdd6f4", insertbackground="#cdd6f4",
+            font=("Consolas", 8, "bold"), relief="flat"
+        )
+        self.task_entry.bind("<Return>", self.finish_edit_task)
+        self.task_entry.bind("<Escape>", self.cancel_edit_task)
+        self.task_entry.bind("<FocusOut>", self.finish_edit_task)
+
+        # 3. Control Bar
         controls = tk.Frame(root, bg="#181825", height=self.controls_h, pady=6)
         controls.pack(fill="x")
 
@@ -77,7 +104,7 @@ class LoFiStudyBuddy:
         )
         self.lofi_btn.pack(side="right", padx=2)
 
-        # Footer Bar (Streak text on left + Resize Grip on bottom-right)
+        # 4. Footer Bar (Streak text + Resize Grip)
         footer = tk.Frame(root, bg="#1e1e2e", height=self.footer_h)
         footer.pack(fill="x", side="bottom")
 
@@ -95,12 +122,57 @@ class LoFiStudyBuddy:
         self.resize_grip.bind("<B1-Motion>", self.do_resize)
         self.resize_grip.bind("<ButtonRelease-1>", self.on_mouse_up)
 
+        self.refresh_task_ui()
         self.update_streak_label()
         self.animate_loop()
         self.timer_tick()
 
+    # --- Task Banner Methods ---
+    def refresh_task_ui(self):
+        if self.tracker.task_done:
+            self.check_btn.config(text="☑", fg="#a6e3a1")
+            self.task_lbl.config(
+                text=self.tracker.current_task,
+                fg="#7f849c",
+                font=("Consolas", 8, "overstrike")
+            )
+        else:
+            self.check_btn.config(text="☐", fg="#89b4fa")
+            self.task_lbl.config(
+                text=self.tracker.current_task,
+                fg="#cdd6f4",
+                font=("Consolas", 8, "bold")
+            )
+
+    def toggle_task(self):
+        self.tracker.toggle_task_done()
+        self.refresh_task_ui()
+
+    def start_edit_task(self, event=None):
+        self.task_lbl.pack_forget()
+        self.task_entry.delete(0, tk.END)
+        if self.tracker.current_task != "Click to set focus goal...":
+            self.task_entry.insert(0, self.tracker.current_task)
+        self.task_entry.pack(side="left", fill="x", expand=True, padx=(2, 8), pady=3)
+        self.task_entry.focus_force()
+
+    def finish_edit_task(self, event=None):
+        if self.task_entry.winfo_ismapped():
+            new_text = self.task_entry.get()
+            if new_text.strip():
+                self.tracker.set_task(new_text)
+            self.task_entry.pack_forget()
+            self.task_lbl.pack(side="left", fill="x", expand=True, padx=(2, 8))
+            self.refresh_task_ui()
+
+    def cancel_edit_task(self, event=None):
+        self.task_entry.pack_forget()
+        self.task_lbl.pack(side="left", fill="x", expand=True, padx=(2, 8))
+        self.refresh_task_ui()
+
+    # --- Window Drag, Resize, & Exit ---
     def get_canvas_h(self):
-        return max(120, self.height - self.controls_h - self.footer_h)
+        return max(120, self.height - self.task_h - self.controls_h - self.footer_h)
 
     def is_over_exit(self, x, y):
         return (self.width - 28) <= x <= (self.width - 6) and 6 <= y <= 26
@@ -137,13 +209,14 @@ class LoFiStudyBuddy:
             dx = event.x_root - self.resize_start_x
             dy = event.y_root - self.resize_start_y
             self.width = max(220, min(560, self.start_w + dx))
-            self.height = max(195, min(500, self.start_h + dy))
+            self.height = max(220, min(530, self.start_h + dy))
             self.canvas.config(width=self.width, height=self.get_canvas_h())
             self.root.geometry(f"{self.width}x{self.height}+{self.x}+{self.y}")
 
     def on_mouse_up(self, event):
         self.interaction_mode = None
 
+    # --- Timer & Audio ---
     def toggle_timer(self):
         self.tracker.running = not self.tracker.running
         self.start_btn.config(
@@ -168,6 +241,7 @@ class LoFiStudyBuddy:
             text=f"🔥 {self.tracker.streak_days}d Streak | Today: {self.tracker.sessions_today}"
         )
 
+    # --- Pixel Scene Rendering ---
     def draw_scene(self):
         c = self.canvas
         c.delete("all")
@@ -176,12 +250,11 @@ class LoFiStudyBuddy:
         sx = self.width / self.base_w
         sy = ch / 145.0
 
-        # 1. Night Window Frame (scaled)
+        # 1. Night Window Frame
         wx1, wy1, wx2, wy2 = 20 * sx, 18 * sy, 122 * sx, 102 * sy
         c.create_rectangle(wx1, wy1, wx2, wy2, fill="#11111b", outline="#585b70", width=3)
         c.create_oval(92 * sx, 26 * sy, 108 * sx, 42 * sy, fill="#f9e2af", outline="")
 
-        # Animated Rain Streaks inside scaled window
         win_w = wx2 - wx1
         win_h = wy2 - wy1
         for drop in self.raindrops:
@@ -194,7 +267,6 @@ class LoFiStudyBuddy:
             ry = wy1 + drop[1] * win_h
             c.create_line(rx, ry, rx - 2 * sx, ry + 6 * sy, fill="#89dceb", width=1)
 
-        # Window crossbars
         c.create_line((wx1 + wx2) / 2, wy1, (wx1 + wx2) / 2, wy2, fill="#585b70", width=2)
         c.create_line(wx1, (wy1 + wy2) / 2, wx2, (wy1 + wy2) / 2, fill="#585b70", width=2)
 
@@ -210,13 +282,13 @@ class LoFiStudyBuddy:
         c.create_rectangle(148 * sx, 56 * sy + bob, 154 * sx, 70 * sy + bob, fill="#f38ba8", outline="#11111b")
         c.create_rectangle(186 * sx, 56 * sy + bob, 192 * sx, 70 * sy + bob, fill="#f38ba8", outline="#11111b")
 
-        # 4. Steaming Coffee Mug on Desk
+        # 4. Steaming Coffee Mug
         c.create_rectangle(210 * sx, 88 * sy, 228 * sx, desk_top, fill="#fab387", outline="#11111b", width=2)
         steam_shift = (self.frame % 4) * 2 * sy
         c.create_line(216 * sx, 84 * sy - steam_shift, 214 * sx, 76 * sy - steam_shift, fill="#cdd6f4", width=2)
         c.create_line(222 * sx, 82 * sy - steam_shift, 224 * sx, 74 * sy - steam_shift, fill="#cdd6f4", width=2)
 
-        # 5. Glowing Timer HUD on Desk
+        # 5. Glowing Timer HUD
         mode_color = "#a6e3a1" if self.tracker.mode == "FOCUS" else "#89b4fa"
         timer_font_size = max(13, int(15 * min(sx, sy)))
         mode_font_size = max(8, int(9 * min(sx, sy)))
